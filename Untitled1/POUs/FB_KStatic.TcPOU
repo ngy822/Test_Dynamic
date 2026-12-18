@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.15">
+  <POU Name="FB_KStatic" Id="{067ea8ea-af15-48b2-9174-3c1a75ea6c79}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_KStatic
+VAR_INPUT
+    Ready : BOOL;
+    MotionPause, JacobianOK : BOOL;
+    AcDeg, AfDeg, BdMm, YawDeg : LREAL;
+    AcPct, AfPct, BdPct, DzAc, DzBd : LREAL;
+    EJ_Length_m, EJ_Ref_deg, EJ_Dir : LREAL; // EI in the original PLC
+END_VAR
+VAR
+    // Operator settings. No outputs to any axis or drive.
+    Enable : BOOL := FALSE;
+    Phase : INT := 0; // 0 pause, 1 reference, 2 weight, 3 remove/check
+    KnownMass : LREAL := 0.0; // kg, evaluation only
+    K_Offset_mm : LREAL := 200.0; // right normal to E->J
+    K_Along_mm : LREAL; // projection at midpoint
+    PayloadMass_kg, ResultantForce_N : LREAL; // read only when Valid
+    Valid, BaselineOK, ErrorValid, UsesAF, Online : BOOL;
+    Code : DINT;
+    Mass_PINN, Mass_Diff, Mass_Corrected : LREAL;
+    Error_PINN, Error_Diff, Error_Corrected : LREAL;
+    ActualAC, ActualAF, ActualBD, GravityAC, GravityAF, GravityBD : LREAL;
+    ResidualAC, ResidualAF, ResidualBD, H_AC, H_AF, H_BD, FitResidual : LREAL;
+    // ADS writes only Reply. 500 scans x 10 fields, 10 header fields.
+    Mass_AC, Mass_AF, Mass_BD, Mass_AF_BD, Mass_Static : LREAL;
+    DeltaAC, DeltaAF, DeltaBD, WeightAC, WeightAF, WeightBD : LREAL;
+    AxisSpread_kg, Error_Payload_kg : LREAL;
+    StaticActive, AxisWarning, ReferenceShift : BOOL;
+    AxisMask : DINT; // 1 AC, 2 AF, 4 BD. Read single-axis kg only for set bits.
+    EstimateMode : DINT; // 1 same pose, 2 static calibration, 3 different pose (PINN only)
+    PoseMatched, CrossPose, OutsideCalibration : BOOL;
+    ShiftAC_deg, ShiftAF_deg, ShiftBD_mm : LREAL;
+    Reply : ARRAY[0..45] OF LREAL;
+    Frame, staging : ARRAY[0..5009] OF LREAL;
+    savedOffset, savedAlong, savedRef, savedDir : LREAL;
+    geometryChanged, geometryOK : BOOL;
+    Published, sessionId, runId, tickMs, lastTick, savedMass : LREAL;
+    prevPhase : INT;
+    idx, offsetIdx : DINT;
+    accepted : LREAL;
+    timeoutFB : TON;
+    newAnswer, activeNow : BOOL;
+END_VAR
+]]></Declaration>
+    <Implementation><ST><![CDATA[
+tickMs := ULINT_TO_LREAL(F_GetTaskTime() / ULINT#10000);
+K_Along_mm := 500.0 * EJ_Length_m;
+geometryOK := (K_Offset_mm >= 0.0) AND (K_Along_mm > 0.0) AND (ABS(EJ_Dir) = 1.0);
+geometryChanged := (K_Offset_mm <> savedOffset) OR (K_Along_mm <> savedAlong)
+                   OR (EJ_Ref_deg <> savedRef) OR (EJ_Dir <> savedDir);
+savedOffset := K_Offset_mm;
+savedAlong := K_Along_mm;
+savedRef := EJ_Ref_deg;
+savedDir := EJ_Dir;
+activeNow := Enable AND Ready AND geometryOK AND NOT MotionPause AND JacobianOK
+             AND (Phase >= 1) AND (Phase <= 3);
+// Explicit pause can span a drive power-off. Recheck pose in Python.
+IF NOT Enable OR geometryChanged OR NOT geometryOK OR (NOT Ready AND (Phase <> 0)) THEN
+    sessionId := 0.0;
+    BaselineOK := FALSE;
+END_IF
+IF NOT activeNow OR geometryChanged OR (Phase <> prevPhase) OR (savedMass <> KnownMass)
+   OR (tickMs - lastTick <> 2.0) THEN
+    idx := 0;
+    runId := 0.0;
+    Published := 0.0;
+    accepted := 0.0;
+    // Normal movement discards the partial frame, never automatically tare a moved load.
+    IF ((Phase = 1) AND (prevPhase <> 1)) OR ((Phase <> 0) AND (tickMs - lastTick <> 2.0)) THEN
+        sessionId := 0.0;
+        BaselineOK := FALSE;
+    END_IF
+END_IF
+lastTick := tickMs;
+prevPhase := Phase;
+savedMass := KnownMass;
+IF activeNow THEN
+    IF sessionId = 0.0 THEN sessionId := tickMs; END_IF
+    IF runId = 0.0 THEN runId := tickMs; END_IF
+    offsetIdx := 10 + 10 * idx;
+    staging[offsetIdx] := tickMs;
+    staging[offsetIdx+1] := AcDeg;
+    staging[offsetIdx+2] := AfDeg;
+    staging[offsetIdx+3] := BdMm;
+    staging[offsetIdx+4] := YawDeg;
+    staging[offsetIdx+5] := AcPct;
+    staging[offsetIdx+6] := AfPct;
+    staging[offsetIdx+7] := BdPct;
+    staging[offsetIdx+8] := DzAc;
+    staging[offsetIdx+9] := DzBd;
+    idx := idx + 1;
+    IF idx = 500 THEN
+        staging[0] := 26121603.0;
+        staging[1] := tickMs;
+        staging[2] := sessionId;
+        staging[3] := INT_TO_LREAL(Phase);
+        staging[4] := KnownMass;
+        staging[5] := runId;
+        staging[6] := K_Offset_mm;
+        staging[7] := K_Along_mm;
+        staging[8] := EJ_Ref_deg;
+        staging[9] := EJ_Dir;
+        Frame := staging;
+        Published := tickMs;
+        idx := 0;
+    END_IF
+END_IF
+newAnswer := activeNow AND (Published > 0.0) AND (Reply[0] = Published)
+             AND (Reply[0] <> accepted) AND (Reply[1] = INT_TO_LREAL(Phase))
+             AND (Reply[45] = Published);
+timeoutFB(IN := NOT newAnswer, PT := T#2200MS);
+IF newAnswer THEN
+    accepted := Published;
+    Code := LREAL_TO_DINT(Reply[2]);
+    BaselineOK := Reply[3] > 0.5;
+    UsesAF := Reply[4] > 0.5;
+    Mass_PINN := Reply[5];
+    Mass_Diff := Reply[6];
+    Mass_Corrected := Reply[7];
+    Error_PINN := Reply[8];
+    Error_Diff := Reply[9];
+    Error_Corrected := Reply[10];
+    ActualAC := Reply[11];
+    ActualAF := Reply[12];
+    ActualBD := Reply[13];
+    GravityAC := Reply[14];
+    GravityAF := Reply[15];
+    GravityBD := Reply[16];
+    ResidualAC := Reply[17];
+    ResidualAF := Reply[18];
+    ResidualBD := Reply[19];
+    H_AC := Reply[20];
+    H_AF := Reply[21];
+    H_BD := Reply[22];
+    FitResidual := Reply[23];
+    Mass_AC := Reply[24];
+    Mass_AF := Reply[25];
+    Mass_BD := Reply[26];
+    DeltaAC := Reply[27];
+    DeltaAF := Reply[28];
+    DeltaBD := Reply[29];
+    WeightAC := Reply[30];
+    WeightAF := Reply[31];
+    WeightBD := Reply[32];
+    Mass_AF_BD := Reply[33];
+    Mass_Static := Reply[34];
+    AxisSpread_kg := Reply[35];
+    StaticActive := Reply[36] > 0.5;
+    AxisMask := LREAL_TO_DINT(Reply[37]);
+    Error_Payload_kg := Reply[38];
+    AxisWarning := Reply[39] > 0.5;
+    ReferenceShift := Reply[40] > 0.5;
+    EstimateMode := LREAL_TO_DINT(Reply[41]);
+    ShiftAC_deg := Reply[42];
+    ShiftAF_deg := Reply[43];
+    ShiftBD_mm := Reply[44];
+END_IF
+Online := activeNow AND (accepted > 0.0) AND NOT timeoutFB.Q;
+IF NOT Enable OR (Phase = 0) THEN Code := 1;
+ELSIF NOT Ready THEN Code := 2;
+ELSIF NOT geometryOK THEN Code := 19;
+ELSIF MotionPause THEN Code := 20;
+ELSIF NOT JacobianOK THEN Code := 21;
+ELSIF NOT activeNow THEN Code := 3;
+ELSIF accepted = 0.0 THEN Code := 4;
+ELSIF timeoutFB.Q THEN Code := 5;
+END_IF
+Valid := Online AND (Code = 0) AND (EstimateMode >= 1) AND (EstimateMode <= 3);
+CrossPose := Valid AND (EstimateMode = 3);
+PoseMatched := Valid AND NOT CrossPose;
+IF Valid THEN
+    PayloadMass_kg := Mass_Corrected;
+    IF StaticActive THEN PayloadMass_kg := Mass_Static; END_IF
+    IF CrossPose THEN PayloadMass_kg := Mass_PINN; END_IF
+    ResultantForce_N := ABS(PayloadMass_kg) * 9.81;
+ELSE
+    EstimateMode := 0;
+    PayloadMass_kg := 0.0;
+    ResultantForce_N := 0.0;
+    StaticActive := FALSE;
+    Error_Payload_kg := 0.0;
+END_IF
+OutsideCalibration := Valid AND (NOT StaticActive OR (ABS(PayloadMass_kg) > 5.0) OR (KnownMass > 5.0));
+IF NOT Online THEN
+    AxisMask := 0;
+    AxisWarning := FALSE;
+    ReferenceShift := FALSE;
+END_IF
+ErrorValid := Valid AND (Phase = 2) AND (KnownMass > 0.0);
+]]></ST></Implementation>
+  </POU>
+</TcPlcObject>

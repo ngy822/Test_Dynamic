@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.15">
+  <POU Name="FB_JerkVelocity" Id="{ba0a6a7e-9051-4f5f-b7ec-0a881f92d86b}" SpecialFunc="None">
+    <Declaration><![CDATA[
+// Stateless one-cycle velocity planner. Feed back the FINAL gated V/A each cycle.
+// Amax: speed-up limit; Dmax: slowing/reversal limit; units follow the axis.
+FUNCTION_BLOCK FB_JerkVelocity
+VAR_INPUT
+    Velocity : LREAL;
+    Acceleration : LREAL;
+    TargetVelocity : LREAL;
+    Amax : LREAL;
+    Dmax : LREAL;
+    Jmove : LREAL;
+    Jstop : LREAL;
+    CycleTime : LREAL;
+END_VAR
+VAR_OUTPUT
+    NextVelocity : LREAL;
+    NextAcceleration : LREAL;
+    RemainingTime : LREAL;
+    Done : BOOL;
+    Valid : BOOL;
+END_VAR
+VAR
+    Target : LREAL;
+    ErrorV : LREAL;
+    AccLimit : LREAL;
+    JerkLimit : LREAL;
+    SignProfile : LREAL;
+    SignedAcc : LREAL;
+    Radicand : LREAL;
+    PeakAcc : LREAL;
+    T1 : LREAL;
+    T2 : LREAL;
+    T3 : LREAL;
+    TotalTime : LREAL;
+    BestTime : LREAL;
+    BestSign : LREAL;
+    BestT1 : LREAL;
+    BestT2 : LREAL;
+    BestT3 : LREAL;
+    SegmentTime : LREAL;
+    SegmentJerk : LREAL;
+    TimeLeft : LREAL;
+    StepTime : LREAL;
+    Candidate : INT;
+    Segment : INT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[
+NextVelocity := Velocity;
+NextAcceleration := Acceleration;
+RemainingTime := 0.0;
+Done := FALSE;
+Valid := FALSE;
+IF (CycleTime <= 0.0) OR (Amax <= 0.0) OR (Dmax <= 0.0)
+   OR (Jmove <= 0.0) OR (Jstop <= 0.0) THEN
+    RETURN;
+END_IF;
+
+// Reverse through zero before accelerating in the new direction.
+Target := TargetVelocity;
+IF Velocity * Target < 0.0 THEN
+    Target := 0.0;
+END_IF;
+ErrorV := Target - Velocity;
+AccLimit := Amax;
+JerkLimit := Jmove;
+IF (ABS(Target) < ABS(Velocity)) OR (Target = 0.0) THEN
+    AccLimit := Dmax;
+    JerkLimit := Jstop;
+END_IF;
+// Recover promptly from acceleration pointing away from the new target.
+IF Acceleration * ErrorV < 0.0 THEN
+    JerkLimit := Jstop;
+END_IF;
+IF (ABS(ErrorV) < 1.0E-10) AND (ABS(Acceleration) < 1.0E-10) THEN
+    NextVelocity := Target;
+    NextAcceleration := 0.0;
+    Done := TRUE;
+    Valid := TRUE;
+    RETURN;
+END_IF;
+
+// Solve both signed jerk/constant-acceleration/opposite-jerk profiles.
+// Integral of acceleration equals Target - Velocity; terminal acceleration is zero.
+BestTime := 1.0E30;
+FOR Candidate := 1 TO 2 DO
+    SignProfile := 1.0;
+    IF Candidate = 2 THEN
+        SignProfile := -1.0;
+    END_IF;
+    SignedAcc := SignProfile * Acceleration;
+    Radicand := JerkLimit * SignProfile * ErrorV + 0.5 * SignedAcc * SignedAcc;
+    IF Radicand >= 0.0 THEN
+        PeakAcc := SQRT(Radicand);
+        T2 := 0.0;
+        IF PeakAcc > AccLimit THEN
+            PeakAcc := AccLimit;
+            T2 := (SignProfile * ErrorV
+                   - (2.0 * PeakAcc * PeakAcc - SignedAcc * SignedAcc) / (2.0 * JerkLimit)) / PeakAcc;
+        END_IF;
+        T1 := (PeakAcc - SignedAcc) / JerkLimit;
+        T3 := PeakAcc / JerkLimit;
+        IF (T1 >= -1.0E-10) AND (T2 >= -1.0E-10) THEN
+            T1 := MAX(0.0, T1);
+            T2 := MAX(0.0, T2);
+            TotalTime := T1 + T2 + T3;
+            IF TotalTime < BestTime THEN
+                BestTime := TotalTime;
+                BestSign := SignProfile;
+                BestT1 := T1;
+                BestT2 := T2;
+                BestT3 := T3;
+                Valid := TRUE;
+            END_IF;
+        END_IF;
+    END_IF;
+END_FOR;
+IF NOT Valid THEN
+    RETURN;
+END_IF;
+
+// Integrate exactly across segment boundaries within this PLC cycle.
+TimeLeft := CycleTime;
+FOR Segment := 1 TO 3 DO
+    CASE Segment OF
+        1: SegmentTime := BestT1; SegmentJerk := BestSign * JerkLimit;
+        2: SegmentTime := BestT2; SegmentJerk := 0.0;
+        3: SegmentTime := BestT3; SegmentJerk := -BestSign * JerkLimit;
+    END_CASE;
+    StepTime := MIN(TimeLeft, SegmentTime);
+    NextVelocity := NextVelocity + NextAcceleration * StepTime
+                    + 0.5 * SegmentJerk * StepTime * StepTime;
+    NextAcceleration := NextAcceleration + SegmentJerk * StepTime;
+    TimeLeft := MAX(0.0, TimeLeft - StepTime);
+END_FOR;
+RemainingTime := MAX(0.0, BestTime - CycleTime);
+IF BestTime <= CycleTime + 1.0E-10 THEN
+    NextVelocity := Target;
+    NextAcceleration := 0.0;
+    Done := TRUE;
+END_IF;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

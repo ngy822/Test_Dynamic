@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<TcLicenseInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.beckhoff.com/schemas/2011/11/TcLicenseInfo">
+	<LicenseInfo>
+		<SystemId>{85BB8428-9F73-0981-2101-880040683F4C}</SystemId>
+		<IssueTime>2026-12-16T06:02:00</IssueTime>
+		<ExpireTime>2026-12-24T00:00:00</ExpireTime>
+		<LicenseKey>e883344c15eb770d68da6c3d379be58936ab89027551f8cbbf345c8d4a7417f72ac939ee510aec71119a3d2a7235f4f8ce4c8d5c79adea858075c45a3413a282ebcf0d32f6f3660ad8663e27aec11989714ee57b05e9c851698f8ccab4d03acdf2bfef62d42e2a5c3a14c7bb60a84d9f6446091e8f381e06fab58874c4c10d4f3cd0eb514d508d39e1ac62ebbcb956cb625db4a8db66695d74780e2f0c0098f30c38f25a2a1a346a91008adddbf76e0d30785b34f360402276f1483d15931cf9868a994039e849707f8f408e5a846e660d0adc6610a464bf49cecbf7e52dec66292a263d57912d5cece44fa5bb130865e6472878ebaf7a91ce191c2d037b004c</LicenseKey>
+		<License>
+			<LicenseId>{4C256767-E6E6-4AF5-BD68-9F7ABAD0C200}</LicenseId>
+			<Name>TC3 ADS</Name>
+			<OrderNo>TC1000</OrderNo>
+		</License>
+		<License>
+			<LicenseId>{3FF18E97-7754-401B-93FB-70544DE28A13}</LicenseId>
+			<Name>TC3 IO</Name>
+			<OrderNo>TC1100</OrderNo>
+		</License>
+		<License>
+			<LicenseId>{66689887-CCBD-452C-AC9A-039D997C6E66}</LicenseId>
+			<Name>TC3 PLC</Name>
+			<OrderNo>TC1200</OrderNo>
+		</License>
+		<License>
+			<LicenseId>{A19036CF-A53B-4E3A-99FF-023EF5C4798B}</LicenseId>
+			<Name>TC3 NC PTP Axis</Name>
+			<Instances>10</Instances>
+		</License>
+		<License>
+			<LicenseId>{520DE751-9DB6-47CB-8240-BD5C466E7E64}</LicenseId>
+			<Name>TC3 NC PTP</Name>
+			<OrderNo>TF5000</OrderNo>
+		</License>
+		<License>
+			<LicenseId>{4156C772-5DC6-40A9-B3F8-C3D5A097513C}</LicenseId>
+			<Name>TC3 Cam-Design-Tool</Name>
+			<OrderNo>TE1510</OrderNo>
+		</License>
+	</LicenseInfo>
+</TcLicenseInfo>
